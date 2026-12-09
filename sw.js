@@ -1,6 +1,6 @@
 // Guarda la app en el celular para que abra al instante (aunque no haya señal).
 // Muestra la copia guardada y, por detrás, baja la versión nueva para la próxima vez que se abra.
-var CACHE = 'honorarios-v1';
+var CACHE = 'honorarios-v2';
 var ARCHIVOS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
