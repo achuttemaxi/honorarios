@@ -261,6 +261,9 @@
 
   <!-- ================= INICIO ================= -->
   <section id="v-inicio" hidden>
+    <div class="search" style="margin-top:6px"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M11 11l3.5 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input type="search" id="i-q" placeholder="Buscar cliente para cobrar o ver su cuenta" autocomplete="off"></div>
+    <div id="i-res" hidden><div class="grp" id="i-lista" style="margin-top:10px"></div></div>
+    <div id="i-cuerpo">
     <div class="i-fecha" id="i-fecha"></div>
     <div class="i-hero"><div class="i-ring" id="i-ring"><div id="i-pct"></div></div><div style="min-width:0"><small id="i-mest"></small><b id="i-cob"></b><small id="i-de"></small></div></div>
     <div class="i-chips"><button id="i-deben"><b style="color:var(--redT)"></b><span>te deben</span></button><button id="i-aldia"><b style="color:var(--greenT)"></b><span>al día</span></button><button id="i-sinenv"><b style="color:var(--orange)"></b><span>recibos sin enviar</span></button></div>
@@ -268,6 +271,7 @@
     <div class="i-deb" id="i-deb"></div>
     <div class="i-gh"><h3>Últimos cobros</h3><button class="link" id="i-verrec">Recibos</button></div>
     <div class="grp" id="i-ult"></div>
+    </div>
   </section>
 
   <!-- ================= CARGAR COBRO ================= -->
@@ -465,9 +469,18 @@ function esperado(c, m) { // honorario de un mes (si está vacío, el último ca
   for (let i = m - 2; i >= 0; i--) { if (c.meses[i].gris) return 0; if (c.meses[i].hon) return c.meses[i].hon; }
   return c.ultimoHon;
 }
+// Honorario que corresponde a un mes ya vencido: el cargado; si quedó vacío (todavía no se cargó en la planilla),
+// el último anterior. Los meses antes de que empiece el cliente y los grises no se cobran.
+function primerMes(c) { const x = c.meses.find((y) => y.hon || y.pago); return x ? x.mes : 13; }
+function debido(c, i, m) {
+  const x = c.meses[i - 1];
+  if (x.hon) return x.hon;
+  if (x.gris) return 0;
+  return i >= primerMes(c) || i === m ? esperado(c, i) : 0;
+}
 function saldoHasta(c, m) { // lo que debe en total hasta el mes m (incluido), con el saldo del año anterior
   let s = c.saldoIni || 0;
-  for (let i = 1; i <= m; i++) { const x = c.meses[i - 1]; s += (x.hon || (i === m ? esperado(c, i) : 0)) - x.pago; }
+  for (let i = 1; i <= m; i++) s += debido(c, i, m) - c.meses[i - 1].pago;
   return s;
 }
 // Lo que falta pagar de un mes mirando la cuenta entera: los pagos se aplican a los meses más viejos primero,
@@ -476,13 +489,13 @@ function faltaMes(c, m) {
   const si = c.saldoIni || 0;
   const pagado = c.meses.reduce((t, x) => t + (x.pago || 0), 0) + Math.max(0, -si);
   let deb = Math.max(0, si);
-  for (let i = 1; i <= m; i++) { const x = c.meses[i - 1]; deb += x.hon || (i === m ? esperado(c, i) : 0); }
+  for (let i = 1; i <= m; i++) deb += debido(c, i, m);
   const h = c.meses[m - 1].hon || esperado(c, m);
   return Math.max(0, Math.min(h, deb - pagado));
 }
 function mesesDebe(c, hasta) {
   const out = [];
-  for (let i = 1; i <= hasta; i++) { const x = c.meses[i - 1]; if ((x.hon || i === hasta) && faltaMes(c, i) > 0.5) out.push(i); }
+  for (let i = 1; i <= hasta; i++) { if (debido(c, i, hasta) > 0 && faltaMes(c, i) > 0.5) out.push(i); }
   return out;
 }
 
@@ -611,7 +624,8 @@ function abrir(c) {
   // meses: los que debe (hasta el mes actual) o todos
   const debe = mesesDebe(c, Math.min(12, D.mesActual));
   const mostrarMeses = verTodos ? MESES.map((_, i) => i + 1) : (debe.length ? debe : [Math.min(12, D.mesActual)]);
-  const marcar = new Set(debe.length ? [debe[0]] : [Math.max(1, D.mesActual - 1)]);
+  const vencido = Math.min(12, Math.max(1, D.mesActual - 1));   // a mes vencido: se cobra primero lo más viejo
+  const marcar = new Set(debe.length ? [debe[0]] : [vencido]);
   $('#meses').replaceChildren(...mostrarMeses.map((m) => {
     const x = c.meses[m - 1], h = esperado(c, m), falta = faltaMes(c, m);
     const row = el('label', 'mes');
@@ -784,6 +798,24 @@ function inicio() {
     return a;
   }) : [el('div', 'vacio', 'Todavía no hay recibos.')]));
 }
+function iBuscar() {
+  const q = $('#i-q').value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  $('#i-res').hidden = !q; $('#i-cuerpo').hidden = !!q;
+  if (!q) return;
+  const vm = Math.min(12, Math.max(1, D.mesActual - 1));
+  const cs = D.clientes.filter((c) => c.nombre.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(q)).slice(0, 25);
+  $('#i-lista').replaceChildren(...(cs.length ? cs.map((c) => {
+    const s = saldoHasta(c, vm);
+    const a = el('div', 'cell av'); const t = el('div', 't');
+    t.append(el('div', 'n', c.nombre), el('div', 'd', (c.tipo === 'RI' ? 'Inscripto' : 'Monotributo') + ' · ' + (s > 0.5 ? 'debe ' + money(s) : 'al día')));
+    const bt = el('button', 'rx', 'Cobrar'); bt.style.padding = '7px 12px'; bt.style.fontSize = '14px';
+    bt.onclick = (e) => { e.stopPropagation(); $('#i-q').value = ''; iBuscar(); sel = c; verTodos = false; $('#inicio-ok').hidden = true; $('#rec-cobro').hidden = true; $('#inicio').hidden = false; mostrar('cobrar'); };
+    a.append(avatar(c), t, bt, chev());
+    a.onclick = () => { $('#i-q').value = ''; iBuscar(); abrirFicha(c); };
+    return a;
+  }) : [el('div', 'vacio', 'No encontré ese cliente.')]));
+}
+$('#i-q').addEventListener('input', iBuscar);
 $('#i-deben').onclick = () => verClientes('deben');
 $('#i-aldia').onclick = () => verClientes('aldia');
 $('#i-vert').onclick = () => verClientes('deben');
